@@ -1,0 +1,50 @@
+{
+  "name": "@reframe-cx/cli",
+  "version": "0.1.0",
+  "description": "Official CLI for Reframe CX — script AI receptionist pricing, outbound calls, leads, messaging, webhooks, and MCP tools.",
+  "license": "MIT",
+  "homepage": "https://reframe.cx/developers/cli",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/reframe-cx/cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/reframe-cx/cli/issues"
+  },
+  "keywords": [
+    "reframe",
+    "reframe-cx",
+    "cli",
+    "ai-receptionist",
+    "voice-ai",
+    "outbound-calls",
+    "whatsapp",
+    "mcp",
+    "arabic"
+  ],
+  "bin": {
+    "reframe": "bin/reframe.js"
+  },
+  "files": [
+    "bin",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "optionalDependencies": {
+    "@reframe-cx/cli-darwin-arm64": "0.1.0",
+    "@reframe-cx/cli-darwin-x64": "0.1.0",
+    "@reframe-cx/cli-linux-x64-gnu": "0.1.0",
+    "@reframe-cx/cli-linux-arm64-gnu": "0.1.0",
+    "@reframe-cx/cli-linux-x64-musl": "0.1.0",
+    "@reframe-cx/cli-linux-arm64-musl": "0.1.0",
+    "@reframe-cx/cli-win32-x64": "0.1.0",
+    "@reframe-cx/cli-win32-arm64": "0.1.0"
+  }
+}

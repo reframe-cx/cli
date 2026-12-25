@@ -1,0 +1,57 @@
+[package]
+name = "reframe-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Official CLI for Reframe CX — script AI receptionist pricing, outbound calls, leads, messaging, webhooks, and MCP tools."
+license = "MIT"
+homepage = "https://reframe.cx/developers/cli"
+repository = "https://github.com/reframe-cx/cli"
+documentation = "https://reframe.cx/developers/cli"
+readme = "README.md"
+keywords = ["reframe", "cli", "voice-ai", "mcp", "outbound-calls"]
+categories = ["command-line-utilities", "api-bindings"]
+
+[[bin]]
+name = "reframe"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = [
+  "clock",
+  "serde",
+  "std",
+] }
+clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4.5"
+comfy-table = "7.1"
+directories = "6.0"
+hex = "0.4"
+hmac = "0.12"
+owo-colors = "4.2"
+reqwest = { version = "0.12", default-features = false, features = [
+  "gzip",
+  "json",
+  "rustls-tls",
+] }
+rpassword = "7.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+subtle = "2.6"
+thiserror = "2.0"
+tokio = { version = "1.45", features = ["macros", "rt-multi-thread", "time"] }
+url = "2.5"
+
+[dev-dependencies]
+assert_cmd = "2.0"
+predicates = "3.1"
+tempfile = "3.20"
+wiremock = "0.6"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
