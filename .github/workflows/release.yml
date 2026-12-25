@@ -1,0 +1,243 @@
+name: Release Reframe CLI
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Semver version to release (e.g. 0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+
+jobs:
+  check:
+    name: Rust fmt, clippy & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  resolve-version:
+    name: Resolve release version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          VERSION="${VERSION#v}"
+          CARGO_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
+          if [[ "${VERSION}" != "${CARGO_VERSION}" ]]; then
+            echo "Version (${VERSION}) does not match Cargo.toml (${CARGO_VERSION})" >&2
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [check, resolve-version]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-14
+            archive: tar.gz
+            bin: reframe
+            tool: cargo
+          - target: x86_64-apple-darwin
+            os: macos-14
+            archive: tar.gz
+            bin: reframe
+            tool: cargo
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            archive: tar.gz
+            bin: reframe
+            tool: zigbuild
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            archive: tar.gz
+            bin: reframe
+            tool: zigbuild
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            archive: tar.gz
+            bin: reframe
+            tool: zigbuild
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            archive: tar.gz
+            bin: reframe
+            tool: zigbuild
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+            bin: reframe.exe
+            tool: cargo
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+            archive: zip
+            bin: reframe.exe
+            tool: cargo
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install zig
+        if: matrix.tool == 'zigbuild'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Install cargo-zigbuild
+        if: matrix.tool == 'zigbuild'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
+      - name: Build release binary
+        shell: bash
+        run: |
+          if [[ "${{ matrix.tool }}" == "zigbuild" ]]; then
+            cargo zigbuild --release --target "${{ matrix.target }}"
+          else
+            cargo build --release --target "${{ matrix.target }}"
+          fi
+
+      - name: Package archive and raw binary
+        shell: bash
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          BIN: ${{ matrix.bin }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          mkdir -p "dist/raw/${TARGET}" "dist/stage/completions" "dist/archives"
+          cp "target/${TARGET}/release/${BIN}" "dist/raw/${TARGET}/${BIN}"
+          cp "target/${TARGET}/release/${BIN}" "dist/stage/${BIN}"
+          cp LICENSE README.md "dist/stage/"
+
+          if [[ "${TARGET}" == "aarch64-apple-darwin" || "${TARGET}" == "x86_64-unknown-linux-gnu" ]]; then
+            chmod +x "dist/stage/${BIN}"
+            "./dist/stage/${BIN}" --version
+            "./dist/stage/${BIN}" completions bash > dist/stage/completions/reframe.bash
+            "./dist/stage/${BIN}" completions zsh > dist/stage/completions/_reframe
+            "./dist/stage/${BIN}" completions fish > dist/stage/completions/reframe.fish
+          fi
+
+          if [[ "${ARCHIVE}" == "tar.gz" ]]; then
+            tar -czf "dist/archives/reframe-v${VERSION}-${TARGET}.tar.gz" -C dist/stage .
+          else
+            7z a "dist/archives/reframe-v${VERSION}-${TARGET}.zip" ./dist/stage/*
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.target }}
+          path: |
+            dist/raw/${{ matrix.target }}/${{ matrix.bin }}
+            dist/archives/*
+
+  release:
+    name: Publish GitHub Release & package artifacts
+    needs: [resolve-version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cli-*
+          path: downloaded
+
+      - name: Assemble archives, checksums, npm packages & Homebrew formula
+        shell: bash
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+        run: |
+          mkdir -p release-archives raw-binaries
+          find downloaded -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} release-archives/ \;
+          for dir in downloaded/cli-*/raw/*; do
+            target="$(basename "$dir")"
+            mkdir -p "raw-binaries/${target}"
+            cp "${dir}"/* "raw-binaries/${target}/"
+          done
+          (cd release-archives && sha256sum * > SHA256SUMS.txt)
+          cat release-archives/SHA256SUMS.txt
+
+          node npm/build-packages.mjs \
+            --version "${VERSION}" \
+            --artifacts-dir raw-binaries \
+            --out-dir npm-dist
+
+          node scripts/generate-formula.mjs \
+            --version "${VERSION}" \
+            --checksums release-archives/SHA256SUMS.txt \
+            --repo reframe-cx/cli \
+            --out homebrew-dist/Formula/reframe.rb
+          cat homebrew-dist/Formula/reframe.rb
+
+      - name: Upload assembled release bundle (npm + Homebrew)
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-v${{ needs.resolve-version.outputs.version }}
+          path: |
+            release-archives/SHA256SUMS.txt
+            homebrew-dist/Formula/reframe.rb
+            npm-dist/
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          VERSION: ${{ needs.resolve-version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v${VERSION}" >/dev/null 2>&1; then
+            gh release upload "v${VERSION}" release-archives/* --clobber
+          else
+            gh release create "v${VERSION}" \
+              --title "Reframe CLI v${VERSION}" \
+              --notes "Official Reframe CX CLI release v${VERSION}. Install via \`brew install reframe-cx/tap/reframe\` or \`npm install -g @reframe-cx/cli\`." \
+              release-archives/*
+          fi
+
+      - name: Publish npm packages (when NPM_TOKEN is configured)
+        if: env.NODE_AUTH_TOKEN != ''
+        shell: bash
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          for pkg in npm-dist/cli-*; do
+            npm publish "$pkg" --access public --provenance
+          done
+          npm publish npm-dist/cli --access public --provenance
